@@ -56,7 +56,36 @@ ten seconds. With no online staff, the command reports that forwarding is unavai
   process the marked text or forward it to Mira. Other IRC participants,
   clients and servers could still see or record it. This is a proposal, not
   an implemented privacy guarantee.
-# euIRC authentication
+## Registering and signing in from IRC
+
+Dog accounts are tied to a nickname on a particular IRC network. Having
+`admin`, `staff`, or another permission listed by `$whoami` does not sign you
+in. If it also says `not_authenticated`, the current IRC session still needs
+authentication before you can use commands that require it.
+
+Use the bot's actual nickname on your network and its configured command
+prefix (`$` in these examples). Start by sending the bot a **private message**:
+
+```text
+/msg <bot-nick> $help register
+/msg <bot-nick> $help login
+```
+
+- If you have never registered this nickname with Dog, use `$register
+  --password=<unique-dog-password>` privately. If the instance requires an
+  email address, add `--email=<your-email>` and follow the activation email.
+- If you have already registered, or after activation, use `$login
+  --password=<your-dog-password>` privately from the same nickname. Check the
+  result with `$whoami`.
+
+Use a trusted, TLS-protected connection and a password you do not use anywhere
+else. Never enter it in a public channel. If the bot says a method does not
+work in private, check the command and prefix with help or ask the instance
+admin; don't retry a password-bearing command in public. `$super` is not a
+login command. Dog registration is also separate from a network's NickServ
+registration; supported networks may offer NickServ-based autologin.
+
+## IRC network autologin
 
 For an existing WHOIS autologin probe on the configured `euirc` server, numeric
 307 means the nickname is registered; it does not itself authenticate the
