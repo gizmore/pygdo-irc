@@ -22,7 +22,8 @@ class CMD_PRIVMSG(IRCCommand):
         otherwise the server trigger, so this also keeps private messages on
         the server-trigger path.
         """
-        return message._message.startswith(message.get_trigger())
+        return (not Message.is_trigger_query(message._message)
+                and message._message.startswith(message.get_trigger()))
 
     def gdo_is_notice(self) -> bool:
         """Whether this incoming text used IRC NOTICE rather than PRIVMSG."""

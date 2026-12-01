@@ -3,10 +3,19 @@ from unittest.mock import Mock, AsyncMock
 
 from gdo.base.Application import Application
 from gdo.base.Events import Events
+from gdo.base.Message import Message
 from gdo.base.Render import Mode
 from gdo.irc.method.CMD_PRIVMSG import CMD_PRIVMSG
 from gdo.irc.method.CMD_NOTICE import CMD_NOTICE
 from gdotest.TestUtil import GDOTestCase
+
+
+class TriggerDiscoveryPrefixTest(unittest.TestCase):
+    def test_discovery_does_not_probe_login_even_if_the_prefix_matches(self):
+        server = Mock()
+        server.get_trigger.return_value = 't'
+        self.assertFalse(CMD_PRIVMSG.should_probe_autologin(Message('triggers', Mode.render_irc).env_server(server)))
+        self.assertTrue(CMD_PRIVMSG.should_probe_autologin(Message('thelp', Mode.render_irc).env_server(server)))
 
 
 class PrefixGuardTest(GDOTestCase):
