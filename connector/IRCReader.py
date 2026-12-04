@@ -1,7 +1,6 @@
 import asyncio
 
 from gdo.base.Application import Application
-from gdo.base.Logger import Logger
 from gdo.base.Thread import Thread
 
 
@@ -21,7 +20,6 @@ class IRCReader(Thread):
         self._connector = irc_connector
         self.name = self._connector._server.get_name() + " IRCReader"
         self.sock = None
-        # Logger.debug('New IRC reader')
 
     def run(self):
         self.name = f"IRC-Reader({self._connector._server.get_name()})"
@@ -34,14 +32,12 @@ class IRCReader(Thread):
             while self._connector.is_connected() and Application.RUNNING:
                 line = await self.read_irc_line()
                 if line is None:
-                    Logger.debug(f"{self.name}: remote IRC connection closed")
                     self._connector.connection_lost('remote EOF')
                     return
                 if line:
                     await self._connector.process_message(line)
-        except (ConnectionError, OSError, UnicodeDecodeError) as ex:
-            Logger.exception(ex)
-            self._connector.connection_lost(f'reader {type(ex).__name__}: {ex}')
+        except (OSError, UnicodeDecodeError, ValueError) as ex:
+            self._connector.connection_lost(f'reader {type(ex).__name__}')
 
     async def read_irc_line(self):
         data = await self.sock.readline()

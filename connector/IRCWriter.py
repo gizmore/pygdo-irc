@@ -7,6 +7,7 @@ from gdo.base.Message import Message
 from gdo.base.Thread import Thread
 from gdo.base.Util import Strings
 from gdo.irc.connector.IRCSendQueue import IRCSendQueue
+from gdo.irc.connector import IRCFlow
 
 
 class IRCWriter(Thread):
@@ -47,7 +48,6 @@ class IRCWriter(Thread):
             self._connector.connection_lost(f'writer {type(e).__name__}: {e}')
 
     async def write(self, prefix: str, message: Message):
-        Logger.debug(f"IRCWriter.write({prefix}{message._result})")
         from gdo.irc.method.CMD_PRIVMSG import CMD_PRIVMSG
         # The transport owns the server limit.  A reply may originate via
         # TCP or another connector before being routed here, so its message
@@ -88,11 +88,14 @@ class IRCWriter(Thread):
         return chunks
 
     async def write_now(self, message: str):
-        Logger.debug(f"{self._connector._server.get_name()} >> {message}")
         try:
-            message += "\n"
-            self.sock.write(message.encode('utf-8'))
+            self.sock.write((message + '\n').encode('utf-8'))
             await self.sock.drain()
+        except asyncio.CancelledError:
+            IRCFlow.frame(self._connector._server, 'out', message, 'cancelled')
+            raise
         except Exception as ex:
-            Logger.exception(ex)
-            self._connector.connection_lost(f'writer {type(ex).__name__}: {ex}')
+            IRCFlow.frame(self._connector._server, 'out', message, 'failed')
+            self._connector.connection_lost(f'writer {type(ex).__name__}')
+        else:
+            IRCFlow.frame(self._connector._server, 'out', message, 'written')

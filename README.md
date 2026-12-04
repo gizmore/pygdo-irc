@@ -38,6 +38,26 @@ ID to use the current message's server, or use `--server=<ID>` explicitly.
 For example: `$irc.raw WHOIS Dog` or `$irc.raw 3 WHOIS Dog`.
 Only connected IRC servers accept commands; embedded line breaks are rejected.
 
+## Dog live log
+
+The IRC reader records each nonempty input frame before dispatch. The writer
+records each attempted wire write once, after the socket drains or fails.
+Queued messages are logged per wire chunk, not again when queued; raw protocol
+commands use the same writer. `written` means the local socket drained, not an
+acknowledgement from the server. Connection and dispatch status use
+`dir=state`.
+
+```text
+2026-12-04T10:00:00.000+00:00 DOG_FLOW connector=irc server=example dir=in event=PING args=<redacted> status=received
+2026-12-04T10:00:00.001+00:00 DOG_FLOW connector=irc server=example dir=out event=PONG args=<redacted> status=written
+```
+
+Protocol arguments are omitted unless explicitly recognized: for example a
+CAP action, an individual MODE flag, or a NickServ action name. Message text,
+targets, prefixes, tags, passwords, keys and authentication payloads are not
+written by the wire logger. Unknown commands are logged as `OTHER`. This
+changes logging only; it does not change IRC parsing or routing.
+
 ## Support requests
 
 `$urgent <message>` privately forwards one line (up to 500 characters) to all

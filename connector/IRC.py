@@ -17,6 +17,7 @@ from gdo.core.GDO_UserPermission import GDO_UserPermission
 from gdo.core.GDT_UserType import GDT_UserType
 from gdo.irc.connector.IRCReader import IRCReader
 from gdo.irc.connector.IRCWriter import IRCWriter
+from gdo.irc.connector import IRCFlow
 
 
 class IRC(Connector):
@@ -86,7 +87,7 @@ class IRC(Connector):
             host = url['host']
             port = url['port']
             self._own_nick = self.get_nickname()
-            Logger.debug(f"Connecting to {url['raw']}")
+            IRCFlow.state(self._server, 'connection', 'connecting')
 
             ssl_ctx = self.tls_context(url)
 
@@ -104,6 +105,7 @@ class IRC(Connector):
                     server_hostname=host if url['tls'] else None,
                 )
             except (ConnectionAbortedError, TimeoutError) as ex:
+                IRCFlow.state(self._server, 'connection', 'failed', ex)
                 Logger.warning(f"IRC {self._server.get_name()}: connection attempt failed: {ex}; will retry")
                 self.connect_failed()
                 return False
@@ -111,6 +113,7 @@ class IRC(Connector):
             self._send_thread.sock = send
             if recv and send:
                 self._connected = True
+                IRCFlow.state(self._server, 'connection', 'connected')
                 reader_task = asyncio.create_task(self._recv_thread.run_(), name=self._server.get_name()+"_IRC_READ")
                 writer_task = asyncio.create_task(self._send_thread.run_(), name=self._server.get_name()+"_IRC_WRITE")
                 self._ping_watchdog = asyncio.create_task(self.watch_pings(), name=self._server.get_name()+"_IRC_PING")
@@ -120,10 +123,10 @@ class IRC(Connector):
                 self._io_tasks = [reader_task, writer_task]
                 await self.send_user_cmd()
                 await asyncio.wait([reader_task, writer_task])
-                Logger.debug('connected!')
             return self._connected
 
         except Exception as ex:
+            IRCFlow.state(self._server, 'connection', 'failed', ex)
             Logger.exception(ex)
             self.connect_failed()
             return False
@@ -139,6 +142,7 @@ class IRC(Connector):
         reader/writer instances on reconnect; receiving IRC 001 then triggers
         the persisted auto-join channels again.
         """
+        IRCFlow.state(self._server, 'connection', 'disconnected')
         self._server.connection_completed = False
         writer = self._send_thread
         if writer and writer.sock:
@@ -210,8 +214,7 @@ class IRC(Connector):
         mod = module_irc.instance()
         try:
             return mod.get_method(f"CMD_{name}").env_mode(Mode.render_irc).env_server(self._server).env_channel(None).env_user(None, False).env_session(None)
-        except GDOMethodException as ex:
-            Logger.debug(f'Unknown IRC Command {name}')
+        except GDOMethodException:
             return module_irc.instance().get_method("CMD_NA")
 
     async def process_message(self, message: str):
@@ -220,7 +223,7 @@ class IRC(Connector):
             Application.tick()
             Application.mode(Mode.render_irc)
 
-            Logger.debug(message)
+            IRCFlow.frame(self._server, 'in', message, 'received')
 
             prefix, command, params = self.parse_message(message)
 
@@ -238,7 +241,7 @@ class IRC(Connector):
                 result = await result
             return result
         except Exception as ex:
-            Logger.exception(ex)
+            IRCFlow.state(self._server, 'dispatch', 'failed', ex)
 
     def parse_message(self, message: str):
         prefix = None
@@ -318,26 +321,22 @@ class IRC(Connector):
     async def gdo_send_to_channel(self, message: Message):
         if self._send_thread:
             channel = message._env_channel
-            server = message._env_server
             text = message._result
             for line in text.split('\n'):
                 if line:
                     msg = message.message_copy().result(line)
                     sender = message._env_reply_to or message._env_user
                     prefix = f'{sender.get_displayname()}: ' if sender and message.wants_sender_prefix() else ''
-                    Logger.debug(f"{server.get_name()} >> {channel.render_name()} >> {line}")
                     prefix = f'PRIVMSG {channel.get_name()} :{prefix}'
                     await self._send_thread.write(prefix, msg)
 
     async def gdo_send_to_user(self, message: Message, notice: bool=False):
         if self._send_thread:
-            server = message._env_server
             user = message._env_user
             text = message._result
             for line in text.split('\n'):
                 if line:
                     msg = message.message_copy().result(line)
-                    Logger.debug(f"{server.get_name()} >> {user.render_name()} >> {line}")
                     prefix = f'NOTICE {user.get_name()} :' if notice else f'PRIVMSG {user.get_name()} :'
                     await self._send_thread.write(prefix, msg)
 
