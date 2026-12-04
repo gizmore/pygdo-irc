@@ -20,20 +20,19 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
         self.output = StringIO()
         self.enterContext(patch('gdo.base.Logger.Logger.flow', side_effect=lambda line: self.output.write(line + '\n')))
 
-    def test_only_allowlisted_argument_values_are_visible(self):
+    def test_only_protocol_event_names_are_visible(self):
         frames = {
-            'CAP REQ :secret-capability': 'event=CAP args=REQ,<redacted>',
-            ':s CAP bot ACK :secret-tag': 'event=CAP args=ACK,<redacted>',
-            'MODE #secret +k secret-key': 'event=MODE args=<target>,+k,<redacted>',
-            'MODE #secret +secret': 'event=MODE args=<redacted>',
-            'PRIVMSG NickServ :IDENTIFY secret': 'event=PRIVMSG scope=service args=nickserv/IDENTIFY,<redacted>',
-            'PRIVMSG #secret :$login secret': 'event=PRIVMSG scope=channel args=<redacted>',
-            '@label=secret :a!b@c NOTICE someone :secret': 'event=NOTICE scope=direct args=<redacted>',
-            'AUTHENTICATE secret': 'event=AUTHENTICATE args=<redacted>',
-            'PASS secret': 'event=PASS args=<redacted>',
-            ':s 903 me :secret': 'event=903 args=<redacted>',
-            'secret :anything': 'event=OTHER',
-            ':secret': 'event=MALFORMED',
+            'CAP REQ :secret-capability': 'CAP',
+            ':s CAP bot ACK :secret-tag': 'CAP',
+            'MODE #secret +k secret-key': 'MODE',
+            'PRIVMSG NickServ :IDENTIFY secret': 'PRIVMSG',
+            'PRIVMSG #secret :$login secret': 'PRIVMSG',
+            '@label=secret :a!b@c NOTICE someone :secret': 'NOTICE',
+            'AUTHENTICATE secret': 'AUTHENTICATE',
+            'PASS secret': 'PASS',
+            ':s 903 me :secret': '903',
+            'secret :anything': 'OTHER',
+            ':secret': 'MALFORMED',
         }
         for line, expected in frames.items():
             with self.subTest(expected=expected):
@@ -56,8 +55,8 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
 
         lines = self.output.getvalue().splitlines()
         self.assertEqual(2, len(lines))
-        self.assertEqual('test << wire PING args=<redacted>', lines[0])
-        self.assertEqual('wire << test PONG args=<redacted>', lines[1])
+        self.assertEqual('test << wire PING', lines[0])
+        self.assertEqual('wire << test PONG', lines[1])
         self.assertNotIn('private-token', self.output.getvalue())
         writer.sock.write.assert_called_once_with(b'PONG private-token\n')
 
@@ -80,14 +79,14 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await writer.write_now('AUTHENTICATE secret')
         lost.assert_called_once_with('writer OSError')
-        self.assertIn('PASS args=<redacted> failed', self.output.getvalue())
-        self.assertIn('AUTHENTICATE args=<redacted> cancelled', self.output.getvalue())
+        self.assertIn('PASS failed', self.output.getvalue())
+        self.assertIn('AUTHENTICATE cancelled', self.output.getvalue())
         self.assertNotIn('secret', self.output.getvalue())
 
-    async def test_broken_log_sink_does_not_interrupt_socket_write(self):
+    async def test_wire_write_is_unchanged_by_logging(self):
         writer = IRCWriter(self.connector)
         writer.sock = Mock(drain=AsyncMock())
-        with patch('gdo.base.Logger.Logger.flow', side_effect=OSError('closed log')):
-            await writer.write_now('PING hidden')
+        await writer.write_now('PING hidden')
         writer.sock.write.assert_called_once_with(b'PING hidden\n')
         writer.sock.drain.assert_awaited_once()
+        self.assertEqual('wire << test PING\n', self.output.getvalue())

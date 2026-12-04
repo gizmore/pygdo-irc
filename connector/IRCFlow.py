@@ -1,6 +1,5 @@
-"""Metadata-only IRC wire logging for Dog's combined stdout/stderr log."""
+"""IRC wire event names for the separate Dog flow log."""
 
-import re
 from gdo.base.Application import Application
 from gdo.base.ConnectorFlow import record
 
@@ -11,55 +10,24 @@ _COMMANDS = frozenset("""
     NOTICE OPER PART PASS PING PONG PRIVMSG QUIT REHASH SETNAME SQUIT
     STATS TAGMSG TIME TOPIC USER USERHOST VERSION WALLOPS WARN WHO WHOIS WHOWAS
 """.split())
-_CAP_ACTIONS = {'LS', 'LIST', 'REQ', 'ACK', 'NAK', 'NEW', 'DEL', 'END'}
-_SINGLE_MODES = {sign + mode for sign in '+-' for mode in 'abcehiklmnopqrstuvzI'}
-_SERVICE_ACTIONS = {
-    'nickserv': {'IDENTIFY', 'STATUS', 'REGISTER', 'GHOST', 'RECOVER', 'RELEASE'},
-    'chanserv': {'ACCESS', 'AOP', 'DEOP', 'OP', 'VOICE', 'DEVOICE'},
-}
-
-
 def describe_frame(line: str) -> str:
-    """Return only protocol vocabulary and explicitly allowed argument values."""
+    """Read just the command token, never its parameters."""
     head = line.lstrip()
     if head.startswith('@'):
         head = head.partition(' ')[2].lstrip()
     if head.startswith(':'):
         head = head.partition(' ')[2].lstrip()
     if not head:
-        return 'event=MALFORMED'
-    tokens = head.split(None, 3)
-    command = tokens[0].upper()
-    if command not in _COMMANDS and not re.fullmatch(r'[0-9]{3}', command):
-        return 'event=OTHER'
-    args = tokens[1:]
-    event = f'event={command}'
-    if command in {'PRIVMSG', 'NOTICE', 'TAGMSG'} and args:
-        target = args[0]
-        service = target.lower()
-        if service in _SERVICE_ACTIONS:
-            action = args[1].removeprefix(':').upper() if len(args) > 1 else ''
-            if action in _SERVICE_ACTIONS[service]:
-                return f'{event} scope=service args={service}/{action},<redacted>'
-            return f'{event} scope=service args=<redacted>'
-        scope = 'channel' if target.startswith(('#', '&', '+', '!')) else 'direct'
-        return f'{event} scope={scope} args=<redacted>'
-    if command == 'CAP':
-        for action in args[:2]:
-            if action.upper() in _CAP_ACTIONS:
-                return f'{event} args={action.upper()},<redacted>'
-    if command == 'MODE' and len(args) > 1 and args[1] in _SINGLE_MODES:
-        return f'{event} args=<target>,{args[1]},<redacted>'
-    if command == 'JOIN' and args == ['0']:
-        return f'{event} args=0'
-    return f'{event} args=<redacted>' if args else event
+        return 'MALFORMED'
+    command = head.split(None, 1)[0].upper()
+    if command in _COMMANDS or (len(command) == 3 and command.isascii() and command.isdigit()):
+        return command
+    return 'OTHER'
 
 
 def frame(server, direction: str, line: str, status: str):
     if Application.IS_DOG:
-        event, _, fields = describe_frame(line).partition(' ')
-        record(server, direction, event.removeprefix('event='), status, layer='wire',
-               connector='irc', redacted_fields=fields)
+        record(server, direction, describe_frame(line), status, layer='wire', connector='irc')
 
 
 def state(server, event: str, status: str, error: Exception | None = None):
