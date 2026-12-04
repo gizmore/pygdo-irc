@@ -96,12 +96,17 @@ class IRC(Connector):
             self._last_activity = time.monotonic()
             self._ping_length = None
 
-            recv, send = await asyncio.open_connection(
-                host,
-                port,
-                ssl=ssl_ctx,
-                server_hostname=host if url['tls'] else None,
-            )
+            try:
+                recv, send = await asyncio.open_connection(
+                    host,
+                    port,
+                    ssl=ssl_ctx,
+                    server_hostname=host if url['tls'] else None,
+                )
+            except (ConnectionAbortedError, TimeoutError) as ex:
+                Logger.warning(f"IRC {self._server.get_name()}: connection attempt failed: {ex}; will retry")
+                self.connect_failed()
+                return False
             self._recv_thread.sock = recv
             self._send_thread.sock = send
             if recv and send:

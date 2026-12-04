@@ -91,6 +91,28 @@ class ConnectTest(GDOTestCase):
         connector.gdo_disconnected()
         self.assertFalse(server.connection_completed)
 
+    async def test_tls_handshake_abort_schedules_retry_without_traceback(self):
+        server = Mock()
+        server.get_name.return_value = 'example'
+        server.get_url.return_value = {
+            'host': 'example.test', 'port': 6697, 'tls': True, 'raw': 'ircs://example.test:6697',
+        }
+        connector = IRC().server(server)
+        connector.get_nickname = Mock(return_value='Dog')
+        connector._connecting = True
+        error = ConnectionAbortedError('SSL handshake is taking longer than 60.0 seconds')
+        with patch('gdo.irc.method.autologin.autologin.invalidate_server'), \
+                patch('gdo.irc.connector.IRC.asyncio.open_connection', side_effect=error) as dial, \
+                patch('gdo.irc.connector.IRC.Logger') as logger:
+            self.assertFalse(await connector.gdo_connect())
+            dial.assert_awaited_once()
+            self.assertTrue(dial.call_args.kwargs['ssl'].check_hostname)
+            logger.warning.assert_called_once()
+            logger.exception.assert_not_called()
+        self.assertFalse(connector.is_connecting())
+        self.assertEqual(1, connector._connect_failures)
+        self.assertEqual(Application.TIME + 10, connector._next_connect_time)
+
     def method(self):
         method = connect()
         method.param_val = lambda key: {'name':'example', 'url':'tcps://example.test:6697', 'cert':'1'}[key]
