@@ -1,5 +1,4 @@
 import asyncio
-from contextlib import redirect_stdout
 from io import StringIO
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -19,6 +18,7 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
         self.server.get_name.return_value = 'test'
         self.connector = IRC().server(self.server)
         self.output = StringIO()
+        self.enterContext(patch('gdo.base.Logger.Logger.flow', side_effect=lambda line: self.output.write(line + '\n')))
 
     def test_only_allowlisted_argument_values_are_visible(self):
         frames = {
@@ -51,44 +51,43 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
 
         command = Mock(gdo_execute=handler)
         with patch.object(Application, 'tick'), patch.object(Application, 'mode'), \
-                patch.object(self.connector, 'get_command', return_value=command), redirect_stdout(self.output):
+                patch.object(self.connector, 'get_command', return_value=command):
             await self.connector.process_message(raw)
 
         lines = self.output.getvalue().splitlines()
         self.assertEqual(2, len(lines))
-        self.assertIn('dir=in event=PING args=<redacted> status=received', lines[0])
-        self.assertIn('dir=out event=PONG args=<redacted> status=written', lines[1])
+        self.assertEqual('test << wire PING args=<redacted>', lines[0])
+        self.assertEqual('wire << test PONG args=<redacted>', lines[1])
         self.assertNotIn('private-token', self.output.getvalue())
         writer.sock.write.assert_called_once_with(b'PONG private-token\n')
 
     async def test_dispatch_error_reports_the_class_not_the_message(self):
         command = Mock(gdo_execute=Mock(side_effect=ValueError('private-handler-detail')))
         with patch.object(Application, 'tick'), patch.object(Application, 'mode'), \
-                patch.object(self.connector, 'get_command', return_value=command), redirect_stdout(self.output):
+                patch.object(self.connector, 'get_command', return_value=command):
             await self.connector.process_message('PRIVMSG #private :hidden')
         lines = self.output.getvalue().splitlines()
         self.assertEqual(2, len(lines))
-        self.assertIn('layer=wire dir=state event=dispatch error=ValueError status=failed', lines[1])
+        self.assertEqual('test dispatch ValueError failed', lines[1])
         self.assertNotIn('private', self.output.getvalue())
 
     async def test_failed_or_cancelled_output_is_not_reported_written(self):
         writer = IRCWriter(self.connector)
-        with patch.object(self.connector, 'connection_lost') as lost, redirect_stdout(self.output):
+        with patch.object(self.connector, 'connection_lost') as lost:
             writer.sock = Mock(drain=AsyncMock(side_effect=OSError('secret-socket-detail')))
             await writer.write_now('PASS secret')
             writer.sock = Mock(drain=AsyncMock(side_effect=asyncio.CancelledError))
             with self.assertRaises(asyncio.CancelledError):
                 await writer.write_now('AUTHENTICATE secret')
         lost.assert_called_once_with('writer OSError')
-        self.assertIn('event=PASS args=<redacted> status=failed', self.output.getvalue())
-        self.assertIn('event=AUTHENTICATE args=<redacted> status=cancelled', self.output.getvalue())
-        self.assertNotIn('status=written', self.output.getvalue())
+        self.assertIn('PASS args=<redacted> failed', self.output.getvalue())
+        self.assertIn('AUTHENTICATE args=<redacted> cancelled', self.output.getvalue())
         self.assertNotIn('secret', self.output.getvalue())
 
     async def test_broken_log_sink_does_not_interrupt_socket_write(self):
         writer = IRCWriter(self.connector)
         writer.sock = Mock(drain=AsyncMock())
-        with patch('builtins.print', side_effect=OSError('closed log')):
+        with patch('gdo.base.Logger.Logger.flow', side_effect=OSError('closed log')):
             await writer.write_now('PING hidden')
         writer.sock.write.assert_called_once_with(b'PING hidden\n')
         writer.sock.drain.assert_awaited_once()

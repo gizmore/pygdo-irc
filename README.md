@@ -43,13 +43,12 @@ Only connected IRC servers accept commands; embedded line breaks are rejected.
 The IRC reader records each nonempty input frame before dispatch. The writer
 records each attempted wire write once, after the socket drains or fails.
 Queued messages are logged per wire chunk, not again when queued; raw protocol
-commands use the same writer. `written` means the local socket drained, not an
-acknowledgement from the server. Connection and dispatch status use
-`dir=state`.
+commands use the same writer. A successful write means the local socket drained,
+not an acknowledgement from the server. The flow log is separate from the REPL.
 
 ```text
-2026-12-04T10:00:00.000+00:00 DOG_FLOW connector=irc server=example layer=wire dir=in event=PING args=<redacted> status=received
-2026-12-04T10:00:00.001+00:00 DOG_FLOW connector=irc server=example layer=wire dir=out event=PONG args=<redacted> status=written
+example << wire PING args=<redacted>
+wire << example PONG args=<redacted>
 ```
 
 Protocol arguments are omitted unless explicitly recognized: for example a
@@ -57,7 +56,7 @@ CAP action, an individual MODE flag, or a NickServ action name. Message text,
 targets, prefixes, tags, passwords, keys and authentication payloads are not
 written by the wire logger. Unknown commands are logged as `OTHER`. This
 changes logging only; it does not change IRC parsing or routing.
-Keep `layer=wire` separate from the core's `layer=message` when counting
+Keep `wire` lines separate from the application's message lines when counting
 messages: one message handoff can produce multiple wire frames.
 
 ## Support requests
