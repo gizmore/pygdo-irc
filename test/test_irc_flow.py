@@ -68,7 +68,7 @@ class IRCFlowTest(unittest.IsolatedAsyncioTestCase):
             await self.connector.process_message('PRIVMSG #private :hidden')
         lines = self.output.getvalue().splitlines()
         self.assertEqual(2, len(lines))
-        self.assertIn('dir=state event=dispatch error=ValueError status=failed', lines[1])
+        self.assertIn('layer=wire dir=state event=dispatch error=ValueError status=failed', lines[1])
         self.assertNotIn('private', self.output.getvalue())
 
     async def test_failed_or_cancelled_output_is_not_reported_written(self):

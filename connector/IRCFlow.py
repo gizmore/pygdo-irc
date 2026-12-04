@@ -1,9 +1,8 @@
 """Metadata-only IRC wire logging for Dog's combined stdout/stderr log."""
 
 import re
-from datetime import datetime, timezone
-
 from gdo.base.Application import Application
+from gdo.base.ConnectorFlow import record
 
 
 _COMMANDS = frozenset("""
@@ -56,29 +55,12 @@ def describe_frame(line: str) -> str:
     return f'{event} args=<redacted>' if args else event
 
 
-def _emit(server, direction: str, details: str, status: str):
-    if not Application.IS_DOG:
-        return
-    # Configured server labels are useful to operators. Never use the remote
-    # prefix or the server URL, which may contain a password.
-    name = server.get_name() if server is not None else None
-    server_name = re.sub(r'[^A-Za-z0-9_.-]', '_', name[:48]) if isinstance(name, str) else 'unknown'
-    timestamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
-    try:
-        print(f'{timestamp} DOG_FLOW connector=irc server={server_name} '
-              f'dir={direction} {details} status={status}', flush=True)
-    except (OSError, ValueError):
-        # A broken log sink must not interrupt the connection.
-        pass
-
-
 def frame(server, direction: str, line: str, status: str):
     if Application.IS_DOG:
-        _emit(server, direction, describe_frame(line), status)
+        event, _, fields = describe_frame(line).partition(' ')
+        record(server, direction, event.removeprefix('event='), status, layer='wire',
+               connector='irc', redacted_fields=fields)
 
 
 def state(server, event: str, status: str, error: Exception | None = None):
-    details = f'event={event}'
-    if error is not None:
-        details += ' error=' + type(error).__name__
-    _emit(server, 'state', details, status)
+    record(server, 'state', event, status, layer='wire', connector='irc', error=error)
