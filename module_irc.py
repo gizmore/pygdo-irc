@@ -20,7 +20,7 @@ class module_irc(GDO_Module):
             'register',
         ]
 
-    def gdo_init(self):
+    def gdo_init_gdts(self):
         Connector.register(IRC)
 
     def gdo_user_settings(self):
