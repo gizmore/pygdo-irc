@@ -65,7 +65,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             timeout = Application.EVENTS.add_timer_async.call_args.args[1]
             await timeout()
         self.assertEqual(['$ping', '$btx hello'], [c.args[0]._message for c in queue.put.call_args_list])
-        self.assertTrue(all(c.args[0]._platform_authenticated for c in queue.put.call_args_list))
+        self.assertTrue(all(c.args[0]._origin_authenticated for c in queue.put.call_args_list))
         self.connector.send_raw.assert_awaited_once()
 
     async def test_timeout_releases_once_unauthenticated(self):
@@ -78,7 +78,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             await timeout()
             self.assertFalse(await self.method.confirm_probe(self.user))
         self.assertEqual(1, queue.put.call_count)
-        self.assertFalse(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, False)
         self.user.authenticate.assert_not_awaited()
         self.assertEqual(1900, autologin.FAILED_UNTIL['gizmore{euirc}'])
 
@@ -105,7 +105,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             timeout = Application.EVENTS.add_timer_async.call_args.args[1]
             await timeout()
         self.assertEqual(1, queue.put.call_count)
-        self.assertFalse(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, False)
         self.user.authenticate.assert_not_awaited()
 
     async def test_end_of_whois_waits_for_pending_nickserv_status(self):
@@ -140,7 +140,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             await self.method.maybe_probe(self.user, self.message('$ping'))
             await self.method.euirc_registered_nick('gizmore')
             self.assertFalse(await self.method.euirc_status_notice('NickServ!services@euirc.net', 'Mira', 'STATUS gizmore 0'))
-        self.assertFalse(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, False)
 
     async def test_whois_send_failure_releases_unauthenticated(self):
         autologin.PROBES.clear()
@@ -148,7 +148,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
         queue = MagicMock()
         with patch.object(Application, 'TIME', 1000), patch.object(Application, 'MESSAGES', queue):
             await self.method.maybe_probe(self.user, self.message('$ping'))
-        self.assertFalse(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, False)
         self.assertNotIn('gizmore{euirc}', autologin.PENDING)
 
     async def test_reconnect_before_timeout_discards_pending(self):
@@ -211,7 +211,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
              patch.object(autologin, 'maybe_probe', new_callable=AsyncMock) as probe, \
              patch.object(Application, 'TIME', 1899):
             self.assertEqual('executed', await method.gdo_execute())
-            self.assertFalse(message._platform_authenticated)
+            message.origin_authentication.assert_called_once_with(False)
             probe.assert_not_awaited()
         with patch('gdo.irc.method.CMD_PRIVMSG.GDO_Session.for_user'), \
              patch('gdo.irc.method.CMD_PRIVMSG.Message', return_value=message), \
@@ -220,6 +220,30 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
              patch.object(Application, 'TIME', 1900):
             self.assertEqual('held', await method.gdo_execute())
             probe.assert_awaited_once()
+
+    async def test_irc_message_carries_origin_authentication_to_linked_account(self):
+        from gdo.irc.method.CMD_PRIVMSG import CMD_PRIVMSG
+        method = CMD_PRIVMSG()
+        method._irc_prefix = 'gizmore!user@host'
+        method._irc_params = ['#test', '$irc.join #Cyberspace']
+        method._env_server = self.server
+        method.irc_user = AsyncMock(return_value=self.user)
+        method.irc_channel = MagicMock(return_value=MagicMock())
+        self.user.is_type.return_value = False
+        for origin_auth, master_auth in ((True, False), (False, True)):
+            with self.subTest(origin_auth=origin_auth):
+                self.user._authenticated = origin_auth
+                master = SimpleNamespace(_authenticated=master_auth)
+                self.user.get_effective_user.return_value = master
+                with patch('gdo.irc.method.CMD_PRIVMSG.GDO_Session.for_user'), \
+                        patch.object(CMD_PRIVMSG, 'should_probe_autologin', return_value=False), \
+                        patch.object(Message, 'execute', autospec=True, return_value=None) as execute:
+                    await (await method.gdo_execute())
+                message = execute.await_args.args[0]
+                effective = message.effective_message_user(self.user)
+                self.assertIsNot(effective, master)
+                self.assertIs(effective._authenticated, origin_auth)
+                self.assertIs(master._authenticated, master_auth)
 
     async def test_307_only_requests_status_not_authentication(self):
         with patch.object(Application, 'TIME', 1000):
@@ -248,7 +272,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.method.euirc_status_notice('NickServ!services@euirc.net', 'Mira', 'STATUS gizmore 3'))
         self.user.authenticate.assert_awaited_once_with(None)
         replay = queue.put.call_args.args[0]
-        self.assertTrue(replay._platform_authenticated)
+        self.assertIs(replay._origin_authenticated, True)
         self.assertEqual('$btx Hello', replay._message)
 
     async def test_330_reuses_confirmed_probe_and_guards_replay(self):
@@ -265,7 +289,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(Application, 'TIME', 1000), patch.object(Application, 'MESSAGES', queue):
             await method.gdo_execute()
         self.user.authenticate.assert_awaited_once_with(None)
-        self.assertTrue(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, True)
         self.assertNotIn('gizmore{euirc}', autologin.PROBES)
 
     async def test_germanleets_307_confirms_identified_pending_probe(self):
@@ -285,7 +309,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(Application, 'TIME', 1000), patch.object(Application, 'MESSAGES', queue):
             await method.gdo_execute()
         self.user.authenticate.assert_awaited_once_with(None)
-        self.assertTrue(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, True)
 
     async def test_germanleets_307_rejects_wrong_text_or_target(self):
         from gdo.irc.method.CMD_307 import CMD_307
@@ -332,7 +356,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             method._irc_prefix = 'irc.mufff.in'
             await method.gdo_execute()
         self.user.authenticate.assert_awaited_once_with(None)
-        self.assertTrue(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, True)
 
     async def test_confirmation_rejects_missing_expired_or_foreign_probe(self):
         with patch.object(Application, 'TIME', 1000):
@@ -357,7 +381,7 @@ class EuIRCAutologinTest(unittest.IsolatedAsyncioTestCase):
             original._env_user = MagicMock()
             self.assertTrue(await self.method.confirm_probe(self.user))
         self.user.authenticate.assert_awaited_once_with(None)
-        self.assertTrue(queue.put.call_args.args[0]._platform_authenticated)
+        self.assertIs(queue.put.call_args.args[0]._origin_authenticated, True)
 
     async def test_unidentified_or_access_list_status_never_authenticates(self):
         for status in ('0', '1', '2'):

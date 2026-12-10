@@ -14,7 +14,7 @@ class VerifiedIRCReplay(Message):
         self._auth_connector = connector
         self._auth_reader = connector._recv_thread
         self._auth_required = authenticated
-        return self
+        return self.origin_authentication(authenticated)
 
     async def execute(self):
         if ((self._auth_required and not self._auth_user._authenticated) or
@@ -102,7 +102,6 @@ class autologin(Method):
         for original in pending['messages']:
             replay = VerifiedIRCReplay(original._message, original._env_mode).env_copy(original).guard(
                 self._env_server, user, connector, authenticated)
-            replay._platform_authenticated = authenticated
             Application.MESSAGES.put(replay)
 
     async def confirm_probe(self, user):
@@ -124,7 +123,6 @@ class autologin(Method):
         self.EUIRC_STATUS.pop(key, None)
         original = probe[1]
         replay = VerifiedIRCReplay(original._message, original._env_mode).env_copy(original).guard(self._env_server, user, connector)
-        replay._platform_authenticated = True
         Application.MESSAGES.put(replay)
         return True
 
