@@ -38,6 +38,10 @@ class IRC(Connector):
     _pending_nick: str|None
     _pending_nick_permanent: bool
 
+    @classmethod
+    def gdo_launch_level(cls) -> int:
+        return 0
+
     def __init__(self):
         super().__init__()
         self._socket = None
